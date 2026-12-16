@@ -3,7 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f4f5f1" />
+    <meta name="theme-color" content="#090712" />
+    <meta name="description" content="交互式 3D 三阶魔方 CFOP 教学教室：包含 134 个十字/F2L/OLL/PLL 训练案例、四阶段学习路径、计时测试与学习记录。" />
+    <meta property="og:title" content="CFOP 3D Classroom · 交互式三阶魔方立体教室" />
+    <meta property="og:description" content="134 个 CFOP 3D 交互案例、分步公式回放、四阶段学习路径与计时测试，打开即玩。" />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="./docs/screenshots/classroom-learn.png" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23171a18'/%3E%3Crect x='4' y='4' width='11' height='11' rx='2' fill='%23f0c92e'/%3E%3Crect x='17' y='4' width='11' height='11' rx='2' fill='%232f9a62'/%3E%3Crect x='4' y='17' width='11' height='11' rx='2' fill='%23e34c3f'/%3E%3Crect x='17' y='17' width='11' height='11' rx='2' fill='%23eceee9'/%3E%3C/svg%3E" />
     <title>CFOP 立体教室</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -11,7 +17,7 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <section class="auth-screen" id="authScreen" aria-labelledby="authTitle">
+    <section class="auth-screen" id="authScreen" role="dialog" aria-modal="true" aria-labelledby="authTitle" hidden>
       <div class="auth-grid"></div>
       <div class="auth-orbit auth-orbit-one"></div>
       <div class="auth-orbit auth-orbit-two"></div>
@@ -19,19 +25,19 @@
         <div class="auth-kicker"><span class="signal-dot"></span> CFOP // LEARNING NETWORK</div>
         <div class="auth-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
         <h1 id="authTitle">进入立体教室</h1>
-        <p class="auth-lead">你的公式记忆与训练记录，将在设备之间保持同步。</p>
+        <p class="auth-lead" id="authLead">你的公式记忆与训练记录，将在设备之间保持同步。</p>
         <form id="authForm" class="auth-form">
           <label for="authName">学习者名称</label>
           <input id="authName" name="name" maxlength="24" autocomplete="nickname" placeholder="输入你的名字" required />
-          <button type="submit" class="auth-submit"><span>接入学习档案</span><b>↗</b></button>
+          <button type="submit" class="auth-submit"><span id="authSubmitLabel">接入学习档案</span><b>↗</b></button>
           <p class="auth-error" id="authError" role="alert" hidden></p>
         </form>
-        <div class="auth-actions"><button type="button" id="guestEntry">游客体验</button><span>名字唯一 · 无密码 · 仅作识别</span></div>
-        <p class="auth-notice">提示：不设置密码意味着知道名字即可进入对应档案，请勿使用敏感信息。</p>
+        <div class="auth-actions"><button type="button" id="guestEntry">游客体验</button><span id="authHint">名字唯一 · 无密码 · 仅作识别</span></div>
+        <p class="auth-notice" id="authNotice">提示：不设置密码意味着知道名字即可进入对应档案，请勿使用敏感信息。</p>
       </div>
-      <div class="auth-status"><span>SYNC STATUS</span><strong>READY</strong></div>
+      <div class="auth-status"><span id="authStatusLabel">SYNC STATUS</span><strong id="authStatusValue">READY</strong></div>
     </section>
-    <main class="app-shell">
+    <main class="app-shell" id="appShell">
       <header class="topbar">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
@@ -76,7 +82,7 @@
             <div class="review-groups" id="reviewList"></div>
           </details>
           <div class="stage-heading"><span>本层内容</span><span id="stageProgress"></span></div>
-          <nav id="stageList" class="stage-list"></nav>
+          <nav id="stageList" class="stage-list" aria-label="当前路径阶段"></nav>
           <button class="path-exam-button" id="pathExamButton" type="button" disabled>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8M9 2h6v4H9zM6 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-1"/><path d="m8 14 2.5 2.5L16 11"/></svg>
             <span><strong id="pathExamTitle">起步结业测验</strong><small id="pathExamStatus">完成课程后解锁</small></span>
@@ -87,7 +93,7 @@
         <section class="cube-stage" aria-label="三维魔方演示">
           <div id="scene" class="scene"></div>
           <div class="scene-overlay">
-            <span id="viewLabel">拖动旋转视角 · 滚轮缩放</span>
+            <span id="viewLabel">拖动旋转视角 · 滚轮/双指缩放</span>
             <div class="axis-cue" aria-label="方向：上、前、右">
               <span class="axis up">U</span><span class="axis front">F</span><span class="axis right">R</span>
             </div>

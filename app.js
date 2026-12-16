@@ -57,19 +57,29 @@ const sceneHost = document.getElementById('scene');
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
 camera.position.set(7.6, 6.4, 8.6);
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-sceneHost.appendChild(renderer.domElement);
+let renderer = null;
+let controls = null;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.domElement.addEventListener('webglcontextlost', event => {
+    event.preventDefault();
+  });
+  sceneHost.appendChild(renderer.domElement);
 
-const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true;
-controls.enablePan = false;
-controls.minDistance = 7;
-controls.maxDistance = 18;
-controls.target.set(0, 0, 0);
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.enablePan = false;
+  controls.minDistance = 7;
+  controls.maxDistance = 18;
+  controls.target.set(0, 0, 0);
+} catch (error) {
+  console.warn('WebGL renderer unavailable', error);
+  sceneHost.innerHTML = '<div class="webgl-fallback" role="status"><div><strong>当前浏览器暂不支持 WebGL 3D 渲染</strong><p>你仍可浏览全部 134 个 CFOP 案例、公式步骤与计时测试；开启硬件加速或更换现代浏览器后可体验完整 3D 交互魔方。</p></div></div>';
+}
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x839087, 2.4));
 const keyLight = new THREE.DirectionalLight(0xffffff, 3.2);
@@ -190,8 +200,45 @@ const pathExamResultsStorageKey = 'cfop-3d-classroom-path-exams-v1';
 const pathExamResults = readStoredJSON(pathExamResultsStorageKey, {});
 const sessionAccountKey = 'cfop-3d-classroom-session-v1';
 const profileOwnerKey = 'cfop-3d-classroom-profile-owner-v1';
+const localProfilesStorageKey = 'cfop-3d-classroom-local-profiles-v1';
 let currentAccount = null;
 let syncTimer = null;
+let backendAvailable = false;
+
+function readLocalProfiles() {
+  const stored = readStoredJSON(localProfilesStorageKey, {});
+  return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+}
+
+function writeLocalProfiles(profiles) {
+  localStorage.setItem(localProfilesStorageKey, JSON.stringify(profiles));
+}
+
+function accountKeyFor(name) {
+  return String(name || '').trim().toLocaleLowerCase('zh-CN');
+}
+
+function sanitizeAccountName(name) {
+  return String(name || '').trim().replace(/[<>]/g, '');
+}
+
+function isProfileEmpty(profile) {
+  return !(Array.isArray(profile?.mastered) && profile.mastered.length)
+    && !Object.keys(profile?.testResults || {}).length
+    && !Object.keys(profile?.pathExamResults || {}).length;
+}
+
+function saveLocalAccountProfile() {
+  if (!currentAccount) return;
+  const profiles = readLocalProfiles();
+  const key = accountKeyFor(currentAccount);
+  profiles[key] = {
+    name: currentAccount,
+    profile: localProfile(),
+    updatedAt: new Date().toISOString()
+  };
+  writeLocalProfiles(profiles);
+}
 
 function localProfile() {
   return { mastered: [...masteredCases], testResults, pathExamResults };
@@ -211,6 +258,10 @@ function applyProfile(profile) {
 
 function syncProfile() {
   if (!currentAccount) return;
+  if (!backendAvailable) {
+    saveLocalAccountProfile();
+    return;
+  }
   clearTimeout(syncTimer);
   syncTimer = setTimeout(async () => {
     try {
@@ -222,19 +273,93 @@ function syncProfile() {
 // 页面关闭/切走时防抖定时器可能没来得及触发,这里直接同步一次,保证服务器档案不落后
 function flushProfile() {
   if (!currentAccount) return;
+  if (!backendAvailable) {
+    saveLocalAccountProfile();
+    return;
+  }
   clearTimeout(syncTimer);
   try {
     fetch('/api/account', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: currentAccount, profile: localProfile() }), keepalive: true }).catch(() => {});
   } catch { /* 网络不可用时的最终同步只能放弃 */ }
 }
 
+function updateAuthModeCopy() {
+  const lead = document.getElementById('authLead');
+  const submitLabel = document.getElementById('authSubmitLabel');
+  const hint = document.getElementById('authHint');
+  const notice = document.getElementById('authNotice');
+  const statusLabel = document.getElementById('authStatusLabel');
+  const statusValue = document.getElementById('authStatusValue');
+  if (backendAvailable) {
+    lead.textContent = '你的公式记忆与训练记录，将在设备之间保持同步。';
+    submitLabel.textContent = '接入学习档案';
+    hint.textContent = '名字唯一 · 无密码 · 仅作识别';
+    notice.textContent = '提示：不设置密码意味着知道名字即可进入对应档案，请勿使用敏感信息。';
+    statusLabel.textContent = 'SYNC STATUS';
+    statusValue.textContent = 'READY';
+  } else {
+    lead.textContent = '当前为在线静态演示模式，学习档案与进度会自动保存在本机浏览器中。';
+    submitLabel.textContent = '使用本机档案';
+    hint.textContent = '纯前端运行 · 进度存本机 · 随时切换';
+    notice.textContent = '提示：如需跨设备云端同步，可按 README 本地运行 npm start 或接入 Firestore。';
+    statusLabel.textContent = 'STORAGE MODE';
+    statusValue.textContent = 'LOCAL';
+  }
+}
+
+async function probeBackend() {
+  if (location.protocol === 'file:' || location.hostname.endsWith('.github.io')) return false;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 1800) : null;
+  try {
+    const response = await fetch('/api/health', {
+      cache: 'no-store',
+      signal: controller ? controller.signal : undefined
+    });
+    const contentType = response.headers.get('content-type') || '';
+    if (!response.ok || !contentType.includes('application/json')) return false;
+    const payload = await response.json();
+    return payload?.ok === true;
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function restoreSession() {
+  backendAvailable = await probeBackend();
+  updateAuthModeCopy();
   const savedName = localStorage.getItem(sessionAccountKey);
-  if (!savedName) return;
+  if (!backendAvailable) {
+    if (savedName) {
+      const profiles = readLocalProfiles();
+      const record = profiles[accountKeyFor(savedName)];
+      if (record) {
+        currentAccount = record.name;
+        applyProfile(record.profile);
+        localStorage.setItem(profileOwnerKey, record.name);
+        setAccountLabel(currentAccount);
+        hideAuthScreen();
+        renderLesson();
+        await prepareCase();
+        return;
+      }
+      localStorage.removeItem(sessionAccountKey);
+    }
+    setAccountLabel(null);
+    hideAuthScreen();
+    return;
+  }
+  if (!savedName) {
+    showAuthScreen();
+    return;
+  }
   try {
     const response = await fetch(`/api/account?name=${encodeURIComponent(savedName)}`);
     if (!response.ok) {
       localStorage.removeItem(sessionAccountKey);
+      showAuthScreen();
       return;
     }
     const record = await response.json();
@@ -245,22 +370,66 @@ async function restoreSession() {
     hideAuthScreen();
     renderLesson();
     await prepareCase();
-  } catch { /* 服务器不可达时停留在登录页,本地进度仍然可用 */ }
+  } catch {
+    showAuthScreen();
+  }
 }
 
-function setAccountLabel(name) { document.getElementById('accountName').textContent = name || '游客'; }
+function setAccountLabel(name) {
+  document.getElementById('accountName').textContent = name || '游客';
+  document.getElementById('logoutAccount').textContent = name ? '退出' : '切换档案';
+}
 
 function showAuthScreen() {
-  document.getElementById('authScreen').hidden = false;
+  const screen = document.getElementById('authScreen');
+  const shell = document.getElementById('appShell');
+  screen.hidden = false;
+  if (shell) shell.inert = true;
+  requestAnimationFrame(() => {
+    const input = document.getElementById('authName');
+    if (input) input.focus();
+  });
 }
 
 function hideAuthScreen() {
-  document.getElementById('authScreen').hidden = true;
+  const screen = document.getElementById('authScreen');
+  const shell = document.getElementById('appShell');
+  screen.hidden = true;
+  if (shell) shell.inert = false;
 }
 
 async function enterAccount(name, migrate = false) {
-  const response = await fetch('/api/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, migrate, profile: localProfile() }) });
-  const result = await response.json();
+  const cleanedName = sanitizeAccountName(name);
+  if (cleanedName.length < 1 || cleanedName.length > 24) {
+    throw new Error('名字需要为 1-24 个字符');
+  }
+  if (!backendAvailable) {
+    const profiles = readLocalProfiles();
+    const key = accountKeyFor(cleanedName);
+    const existing = profiles[key];
+    let nextProfile;
+    let displayName = cleanedName;
+    if (!existing) {
+      nextProfile = migrate ? localProfile() : { mastered: [], testResults: {}, pathExamResults: {} };
+    } else {
+      displayName = existing.name || cleanedName;
+      nextProfile = migrate && isProfileEmpty(existing.profile) ? localProfile() : existing.profile;
+    }
+    profiles[key] = { name: displayName, profile: nextProfile, updatedAt: new Date().toISOString() };
+    writeLocalProfiles(profiles);
+    currentAccount = displayName;
+    localStorage.setItem(sessionAccountKey, displayName);
+    applyProfile(nextProfile);
+    localStorage.setItem(profileOwnerKey, displayName);
+    setAccountLabel(currentAccount);
+    hideAuthScreen();
+    renderLesson();
+    await prepareCase();
+    return;
+  }
+  const response = await fetch('/api/account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: cleanedName, migrate, profile: localProfile() }) });
+  let result = {};
+  try { result = await response.json(); } catch { result = {}; }
   if (!response.ok) throw new Error(result.error || '无法接入档案');
   currentAccount = result.name;
   localStorage.setItem(sessionAccountKey, result.name);
@@ -276,7 +445,7 @@ function enterGuest() {
   currentAccount = null;
   localStorage.removeItem(sessionAccountKey);
   localStorage.setItem(profileOwnerKey, 'guest');
-  setAccountLabel('游客');
+  setAccountLabel(null);
   hideAuthScreen();
 }
 
@@ -292,22 +461,26 @@ document.getElementById('authForm').addEventListener('submit', async event => {
 });
 document.getElementById('guestEntry').addEventListener('click', enterGuest);
 document.getElementById('logoutAccount').addEventListener('click', () => {
-  // 退出前把最新进度推给服务器,随后清空本机缓存,避免共用设备上泄露上一位学员的进度
-  flushProfile();
-  currentAccount = null;
-  clearTimeout(syncTimer);
-  localStorage.removeItem(sessionAccountKey);
-  localStorage.removeItem(profileOwnerKey);
-  localStorage.removeItem(masteredStorageKey);
-  localStorage.removeItem(testResultsStorageKey);
-  localStorage.removeItem(pathExamResultsStorageKey);
-  masteredCases.clear();
-  Object.keys(testResults).forEach(key => delete testResults[key]);
-  Object.keys(pathExamResults).forEach(key => delete pathExamResults[key]);
+  const wasSignedIn = Boolean(currentAccount);
+  if (wasSignedIn) {
+    // 退出前把最新进度保存,随后清空当前工作区缓存,避免共用设备上泄露上一位学员的进度
+    flushProfile();
+    currentAccount = null;
+    clearTimeout(syncTimer);
+    localStorage.removeItem(sessionAccountKey);
+    localStorage.removeItem(profileOwnerKey);
+    localStorage.removeItem(masteredStorageKey);
+    localStorage.removeItem(testResultsStorageKey);
+    localStorage.removeItem(pathExamResultsStorageKey);
+    masteredCases.clear();
+    Object.keys(testResults).forEach(key => delete testResults[key]);
+    Object.keys(pathExamResults).forEach(key => delete pathExamResults[key]);
+    setAccountLabel(null);
+    renderLesson();
+    prepareCase();
+  }
   document.getElementById('authName').value = '';
   document.getElementById('authError').hidden = true;
-  renderLesson();
-  prepareCase();
   showAuthScreen();
 });
 window.addEventListener('pagehide', flushProfile);
@@ -336,48 +509,86 @@ function rotateCoord(coord, axis, angle) {
   return v;
 }
 
+let animGen = 0;
+let activeRafId = null;
+let activePivot = null;
+const prefersReducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+function finishPivotTurn(pivot, selected, def) {
+  pivot.rotation[def.axis] = def.angle;
+  pivot.updateMatrixWorld();
+  selected.forEach(c => {
+    cubeRoot.attach(c);
+    c.userData.coord = rotateCoord(c.userData.coord, def.axis, def.angle);
+    c.position.set(
+      c.userData.coord.x * (cubieSize + gap),
+      c.userData.coord.y * (cubieSize + gap),
+      c.userData.coord.z * (cubieSize + gap)
+    );
+    c.rotation.x = Math.round(c.rotation.x / (Math.PI / 2)) * (Math.PI / 2);
+    c.rotation.y = Math.round(c.rotation.y / (Math.PI / 2)) * (Math.PI / 2);
+    c.rotation.z = Math.round(c.rotation.z / (Math.PI / 2)) * (Math.PI / 2);
+  });
+  cubeRoot.remove(pivot);
+  if (activePivot === pivot) activePivot = null;
+}
+
 function executeMove(notation, animate = true) {
   if (moving) return Promise.resolve(false);
-  moving = true;
-  document.querySelector('#turnBadge strong').textContent = notation;
   const def = parseMove(notation);
   const selected = cubies.filter(c => def.select(Math.round(c.userData.coord[def.axis])));
   const pivot = new THREE.Group();
   cubeRoot.add(pivot);
   selected.forEach(c => pivot.attach(c));
-  const duration = animate ? 440 / speed * (notation.includes('2') ? 1.35 : 1) : 0;
+  const shouldAnimate = animate && !prefersReducedMotion();
+  if (!shouldAnimate) {
+    if (animate) document.querySelector('#turnBadge strong').textContent = notation;
+    finishPivotTurn(pivot, selected, def);
+    return Promise.resolve(true);
+  }
+  moving = true;
+  activePivot = pivot;
+  const gen = animGen;
+  document.querySelector('#turnBadge strong').textContent = notation;
+  const duration = 440 / speed * (notation.includes('2') ? 1.35 : 1);
   const started = performance.now();
   return new Promise(resolve => {
     function frame(now) {
-      const t = duration ? Math.min(1, (now - started) / duration) : 1;
+      if (gen !== animGen) {
+        activeRafId = null;
+        return resolve(false);
+      }
+      const t = Math.min(1, (now - started) / duration);
       const eased = 1 - Math.pow(1 - t, 3);
       pivot.rotation[def.axis] = def.angle * eased;
-      if (t < 1) return requestAnimationFrame(frame);
-      pivot.rotation[def.axis] = def.angle;
-      pivot.updateMatrixWorld();
-      selected.forEach(c => {
-        cubeRoot.attach(c);
-        c.userData.coord = rotateCoord(c.userData.coord, def.axis, def.angle);
-        c.position.set(
-          c.userData.coord.x * (cubieSize + gap),
-          c.userData.coord.y * (cubieSize + gap),
-          c.userData.coord.z * (cubieSize + gap)
-        );
-        c.rotation.x = Math.round(c.rotation.x / (Math.PI / 2)) * (Math.PI / 2);
-        c.rotation.y = Math.round(c.rotation.y / (Math.PI / 2)) * (Math.PI / 2);
-        c.rotation.z = Math.round(c.rotation.z / (Math.PI / 2)) * (Math.PI / 2);
-      });
-      cubeRoot.remove(pivot);
+      if (t < 1) {
+        activeRafId = requestAnimationFrame(frame);
+        return;
+      }
+      activeRafId = null;
+      finishPivotTurn(pivot, selected, def);
       moving = false;
       resolve(true);
     }
-    requestAnimationFrame(frame);
+    activeRafId = requestAnimationFrame(frame);
   });
 }
 
 function restoreSolved() {
   stopPlayback();
-  cubies.forEach(c => cubeRoot.remove(c));
+  animGen++;
+  if (activeRafId !== null) {
+    cancelAnimationFrame(activeRafId);
+    activeRafId = null;
+  }
+  if (activePivot) {
+    cubeRoot.remove(activePivot);
+    activePivot = null;
+  }
+  moving = false;
+  cubies.forEach(c => {
+    if (c.parent) c.parent.remove(c);
+  });
   cubies.splice(0).forEach(c => { c.geometry.dispose(); c.material.forEach(m => m.dispose()); });
   buildCube();
 }
@@ -951,22 +1162,43 @@ document.getElementById('caseSelect').addEventListener('change', async event => 
 });
 document.getElementById('resetView').addEventListener('click', () => {
   camera.position.set(7.6, 6.4, 8.6);
-  controls.target.set(0, 0, 0);
-  controls.update();
+  if (controls) {
+    controls.target.set(0, 0, 0);
+    controls.update();
+  }
 });
-document.getElementById('speed').addEventListener('input', event => {
+function syncSpeedProgress(input) {
+  const min = Number(input.min);
+  const max = Number(input.max);
+  const ratio = max > min ? (Number(input.value) - min) / (max - min) * 100 : 0;
+  input.style.setProperty('--progress', `${ratio}%`);
+}
+const speedInput = document.getElementById('speed');
+syncSpeedProgress(speedInput);
+speedInput.addEventListener('input', event => {
   speed = Number(event.target.value);
   document.getElementById('speedValue').textContent = `${speed.toFixed(1)}×`;
+  syncSpeedProgress(event.target);
 });
 window.addEventListener('keydown', event => {
-  if (event.target.matches('input, button')) return;
+  const authScreen = document.getElementById('authScreen');
+  if (!authScreen.hidden) {
+    if (event.key === 'Escape' && !backendAvailable) {
+      event.preventDefault();
+      hideAuthScreen();
+    }
+    return;
+  }
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.target instanceof Element && event.target.closest('input, button, select, textarea, summary, a')) return;
   const playbackAvailable = studyMode === 'learn' || (studyMode === 'practice' && formulaRevealed);
-  if (event.key === 'ArrowRight' && playbackAvailable) nextStep();
+  if (event.key === 'ArrowRight' && playbackAvailable) { stopPlayback(); nextStep(); }
   if (event.key === 'ArrowLeft' && playbackAvailable) previousStep();
   if (event.code === 'Space' && playbackAvailable) { event.preventDefault(); document.getElementById('play').click(); }
 });
 
 function resize() {
+  if (!renderer) return;
   const width = sceneHost.clientWidth;
   const height = sceneHost.clientHeight;
   renderer.setSize(width, height, false);
@@ -976,7 +1208,8 @@ function resize() {
 new ResizeObserver(resize).observe(sceneHost);
 
 function render() {
-  controls.update();
+  if (!renderer) return;
+  if (controls) controls.update();
   renderer.render(scene, camera);
   requestAnimationFrame(render);
 }

@@ -1,5 +1,11 @@
 # CFOP 3D Classroom
 
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-%E7%AB%8B%E5%8D%B3%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-9c55e8?style=for-the-badge)](https://0718lol.github.io/cfop-3d-classroom/)
+[![Deploy GitHub Pages](https://github.com/0718lol/cfop-3d-classroom/actions/workflows/deploy-pages.yml/badge.svg)](https://github.com/0718lol/cfop-3d-classroom/actions/workflows/deploy-pages.yml)
+
+> **在线体验（无需安装，打开即玩）**：https://0718lol.github.io/cfop-3d-classroom/
+> 在线演示版直接运行于浏览器中，支持完整 3D 魔方旋转、134 个案例动画回放、计时测试与本机多档案本地存储；如需跨设备云端同步，可按下方说明使用 `npm start` 自托管。
+
 面向三阶魔方学习者与教学者的交互式 3D 教学工具。通过可旋转、可逐步回放的动画理解公式，再用分阶段练习、计时测试与复习记录巩固学习。
 
 An interactive 3D CFOP classroom with 134 training cases, four learning paths, timed practice and persistent learner profiles.
