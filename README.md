@@ -4,6 +4,12 @@
 
 An interactive 3D CFOP classroom with 134 training cases, four learning paths, timed practice and persistent learner profiles.
 
+## 界面预览
+
+| 3D 公式学习与逐步演示 | 计时测试与回忆训练 |
+| --- | --- |
+| ![3D 公式学习界面](docs/screenshots/classroom-learn.png) | ![计时测试界面](docs/screenshots/classroom-test.png) |
+
 ## 案例范围与计数口径
 
 当前公开仓库包含 **134 个训练案例**：
